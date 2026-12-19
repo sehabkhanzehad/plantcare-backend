@@ -22,5 +22,8 @@ class DatabaseSeeder extends Seeder
                 'password' => 'password',
             ],
         );
+
+        $this->call(ListingSeeder::class);
+        $this->call(CommunitySeeder::class);
     }
 }
