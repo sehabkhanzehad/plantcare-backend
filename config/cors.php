@@ -19,15 +19,21 @@ return [
 
     'allowed_methods' => ['*'],
 
-    // Expo web and local dev; bearer auth (no credentials cookie).
-    'allowed_origins' => [
-        'http://localhost:8081',
-        'http://127.0.0.1:8081',
-        'http://localhost:19006',
-        'http://127.0.0.1:19006',
-    ],
+    // Expo web, local dev, and optional comma-separated extras (e.g. hosted web URL).
+    'allowed_origins' => array_values(array_filter(array_merge(
+        [
+            'http://localhost:8081',
+            'http://127.0.0.1:8081',
+            'http://localhost:19006',
+            'http://127.0.0.1:19006',
+        ],
+        array_map('trim', explode(',', (string) env('CORS_ALLOWED_ORIGINS', ''))),
+    ))),
 
-    'allowed_origins_patterns' => [],
+    'allowed_origins_patterns' => [
+        '#^https://.*\.expo\.dev$#',
+        '#^https://.*\.exp\.direct$#',
+    ],
 
     'allowed_headers' => ['*'],
 
