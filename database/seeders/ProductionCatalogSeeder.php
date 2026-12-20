@@ -20,8 +20,6 @@ class ProductionCatalogSeeder extends Seeder
 
     private const POST_COUNT = 25;
 
-    private const EXTRA_USER_COUNT = 4;
-
     public function run(): void
     {
         DB::table('listing_images')->delete();
@@ -30,6 +28,17 @@ class ProductionCatalogSeeder extends Seeder
         DB::table('post_comments')->delete();
         DB::table('community_posts')->delete();
 
+        $sellers = $this->seedUsers();
+
+        $this->seedListings($sellers->firstWhere('email', config('plantcare.admin_email')), $sellers);
+        $this->seedPosts($sellers);
+    }
+
+    /**
+     * @return Collection<int, User>
+     */
+    private function seedUsers(): Collection
+    {
         $admin = User::query()->firstOrCreate(
             ['email' => config('plantcare.admin_email')],
             ['name' => 'PlantCare Admin', 'password' => 'password'],
@@ -40,26 +49,35 @@ class ProductionCatalogSeeder extends Seeder
             ['name' => 'Demo User', 'password' => 'password'],
         );
 
-        $extraUsers = User::factory()->count(self::EXTRA_USER_COUNT)->create();
-        $sellers = collect([$admin, $demo, ...$extraUsers->all()]);
-        $authors = $sellers;
+        $users = collect([$admin, $demo]);
 
-        $this->seedListings($admin, $sellers);
-        $this->seedPosts($authors);
+        foreach (self::EXTRA_SELLERS as $seller) {
+            $users->push(User::query()->firstOrCreate(
+                ['email' => $seller['email']],
+                ['name' => $seller['name'], 'password' => 'password'],
+            ));
+        }
+
+        return $users;
     }
 
     /**
      * @param  Collection<int, User>  $sellers
      */
-    private function seedListings(User $admin, Collection $sellers): void
+    private function seedListings(?User $admin, Collection $sellers): void
     {
+        if ($admin === null) {
+            return;
+        }
+
         $categories = config('plantcare.listing_categories');
         $conditions = config('plantcare.listing_conditions');
         $storeName = (string) config('plantcare.store_name');
+        $sellerList = $sellers->values();
 
         for ($i = 0; $i < self::LISTING_COUNT; $i++) {
             $isStore = $i % 5 === 0;
-            $seller = $isStore ? $admin : $sellers->random();
+            $seller = $isStore ? $admin : $sellerList[($i + 1) % $sellerList->count()];
             $category = $categories[$i % count($categories)];
             $condition = $conditions[$i % count($conditions)];
             $titleOptions = self::LISTING_TITLES[$category] ?? self::LISTING_TITLES['Indoor'];
@@ -74,17 +92,18 @@ class ProductionCatalogSeeder extends Seeder
             ];
             [$minP, $maxP] = $priceRanges[$category] ?? [200, 2000];
             $price = random_int($minP, $maxP);
-            $createdAt = now()->subDays(random_int(0, 60))->subHours(random_int(0, 23));
+            $createdAt = now()->subDays($i % 60)->subHours($i % 24);
+            $description = self::LISTING_DESCRIPTIONS[$i % count(self::LISTING_DESCRIPTIONS)];
 
             $listing = Listing::query()->create([
                 'user_id' => $seller->id,
                 'title' => $title,
-                'description' => fake()->paragraph(2),
+                'description' => $description,
                 'price' => $price,
                 'currency' => 'BDT',
                 'category' => $category,
                 'condition' => $condition,
-                'quantity' => $isStore ? random_int(3, 15) : random_int(1, 3),
+                'quantity' => $isStore ? 5 + ($i % 10) : 1 + ($i % 3),
                 'status' => 'active',
                 'is_official_store' => $isStore,
                 'seller_type' => $isStore ? 'store' : 'user',
@@ -93,11 +112,11 @@ class ProductionCatalogSeeder extends Seeder
                 'updated_at' => $createdAt,
             ]);
 
-            $pool = self::PHOTO_POOL;
-            shuffle($pool);
-            $imageCount = min(3, count($pool));
+            $imageCount = min(3, count(self::PHOTO_POOL));
+            $poolSize = count(self::PHOTO_POOL);
 
-            foreach (array_slice($pool, 0, $imageCount) as $sort => $photoId) {
+            for ($sort = 0; $sort < $imageCount; $sort++) {
+                $photoId = self::PHOTO_POOL[($i + $sort) % $poolSize];
                 ListingImage::query()->create([
                     'listing_id' => $listing->id,
                     'url' => $this->unsplashUrl($photoId),
@@ -112,12 +131,13 @@ class ProductionCatalogSeeder extends Seeder
      */
     private function seedPosts(Collection $authors): void
     {
+        $authorList = $authors->values();
         $now = now();
 
         for ($i = 0; $i < self::POST_COUNT; $i++) {
-            $author = $authors->random();
+            $author = $authorList[$i % $authorList->count()];
             $category = self::POST_CATEGORIES[$i % count(self::POST_CATEGORIES)];
-            $createdAt = $now->copy()->subDays(random_int(0, 60))->subHours(random_int(0, 23));
+            $createdAt = $now->copy()->subDays($i % 60)->subHours($i % 24);
 
             $imageUrl = null;
             if ($i % 4 === 0) {
@@ -127,8 +147,8 @@ class ProductionCatalogSeeder extends Seeder
 
             $post = CommunityPost::query()->create([
                 'user_id' => $author->id,
-                'title' => fake()->sentence(random_int(4, 8)),
-                'body' => fake()->paragraph(random_int(2, 3)),
+                'title' => self::POST_TITLES[$i % count(self::POST_TITLES)],
+                'body' => self::POST_BODIES[$i % count(self::POST_BODIES)],
                 'category' => $category,
                 'image_url' => $imageUrl,
                 'status' => 'active',
@@ -137,17 +157,17 @@ class ProductionCatalogSeeder extends Seeder
                 'updated_at' => $createdAt,
             ]);
 
-            $commentTotal = random_int(1, 3);
+            $commentTotal = 1 + ($i % 3);
             $commentIds = [];
 
             for ($c = 0; $c < $commentTotal; $c++) {
-                $commentAuthor = $authors->random();
-                $commentAt = $createdAt->copy()->addMinutes(random_int(30, 60 * 48));
+                $commentAuthor = $authorList[($i + $c + 1) % $authorList->count()];
+                $commentAt = $createdAt->copy()->addHours(2 + ($c * 6));
                 $comment = PostComment::query()->create([
                     'community_post_id' => $post->id,
                     'user_id' => $commentAuthor->id,
                     'author_name' => $commentAuthor->name,
-                    'body' => fake()->sentence(random_int(8, 18)),
+                    'body' => self::COMMENT_BODIES[($i + $c) % count(self::COMMENT_BODIES)],
                     'created_at' => $commentAt,
                     'updated_at' => $commentAt,
                 ]);
